@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vedinsta - Instagram Downloader</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="logo-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M12 2.25C6.615 2.25 2.25 6.615 2.25 12C2.25 17.385 6.615 21.75 12 21.75C17.385 21.75 21.75 17.385 21.75 12C21.75 6.615 17.385 2.25 12 2.25ZM12 19.5C7.86 19.5 4.5 16.14 4.5 12C4.5 7.86 7.86 4.5 12 4.5C16.14 4.5 19.5 7.86 19.5 12C19.5 16.14 16.14 19.5 12 19.5Z" fill="url(#grad1)"/>
+            <path d="M12 7.5V14.25L15.75 10.5" stroke="url(#grad2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M9 16.5H15" stroke="url(#grad2)" stroke-width="2" stroke-linecap="round"/>
+            <defs>
+              <linearGradient id="grad1" x1="2.25" y1="2.25" x2="21.75" y2="21.75" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#E1306C"/>
+                <stop offset="0.5" stop-color="#FD1D1D"/>
+                <stop offset="1" stop-color="#F77737"/>
+              </linearGradient>
+              <linearGradient id="grad2" x1="9" y1="7.5" x2="15.75" y2="16.5" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#FFDC80"/>
+                <stop offset="1" stop-color="#F77737"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="title">Vedinsta</span>
+          <span class="subtitle">Instagram Downloader</span>
+        </div>
+      </div>
+      <button id="settingsBtn" class="icon-btn" title="Quality Settings">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      <!-- Input Section -->
+      <section class="input-section">
+        <div class="input-wrapper">
+          <input type="text" id="urlInput" placeholder="Paste Instagram Post, Reel, or Story URL..." autocomplete="off" spellcheck="false" />
+          <button id="clearBtn" class="clear-btn" title="Clear Input" style="display: none;">&times;</button>
+        </div>
+        <div class="action-buttons-row">
+          <button id="detectTabBtn" class="secondary-btn" title="Detect link from open Instagram tab">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+            </svg>
+            Current Tab
+          </button>
+          <button id="pasteBtn" class="secondary-btn" title="Paste from Clipboard">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+              <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+            </svg>
+            Paste
+          </button>
+          <button id="fetchBtn" class="primary-btn">
+            <span class="btn-text">Download</span>
+            <div id="loadingSpinner" class="spinner" style="display: none;"></div>
+          </button>
+        </div>
+      </section>
+
+      <!-- Quick Quality Bar -->
+      <div class="quick-quality-bar">
+        <div class="quality-selector-pill">
+          <span class="pill-label">Quality:</span>
+          <select id="quickQualitySelect" class="pill-select">
+            <option value="HIGH">High (Max Res)</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="LOW">Low</option>
+            <option value="CUSTOM">Custom (All Variants)</option>
+          </select>
+        </div>
+        <div class="save-folder-badge">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          </svg>
+          /Download/Vedinsta/
+        </div>
+      </div>
+
+      <!-- Waterfall Log Monitor -->
+      <div id="waterfallLog" class="waterfall-log-container" style="display: none;">
+        <div class="waterfall-header">
+          <span class="waterfall-title">
+            <span class="pulse-dot"></span> Waterfall Engine Extraction
+          </span>
+          <span id="waterfallSourceBadge" class="source-badge"></span>
+        </div>
+        <div id="waterfallMessages" class="waterfall-messages"></div>
+      </div>
+
+      <!-- Results Display Section -->
+      <section id="resultSection" class="result-section" style="display: none;">
+        <!-- Post Header -->
+        <div class="post-info-header">
+          <div class="user-meta">
+            <div class="avatar-circle">
+              <span id="userInitial">IG</span>
+            </div>
+            <div class="user-details">
+              <span id="postUsername" class="username">@username</span>
+              <span id="postShortcode" class="shortcode">#shortcode</span>
+            </div>
+          </div>
+          <span id="mediaCountBadge" class="media-badge">1 Media</span>
+        </div>
+
+        <!-- Caption Box -->
+        <div id="captionContainer" class="caption-container" style="display: none;">
+          <p id="captionText" class="caption-text"></p>
+        </div>
+
+        <!-- Media Preview Card -->
+        <div class="media-card">
+          <div class="preview-container">
+            <img id="imagePreview" class="media-preview" alt="Instagram Media" style="display: none;" />
+            <video id="videoPreview" class="media-preview" controls playsinline style="display: none;"></video>
+            
+            <!-- Carousel Nav overlay -->
+            <div id="carouselNav" class="carousel-controls" style="display: none;">
+              <button id="prevMediaBtn" class="nav-btn prev">&lsaquo;</button>
+              <span id="carouselCounter" class="carousel-counter">1 / 1</span>
+              <button id="nextMediaBtn" class="nav-btn next">&rsaquo;</button>
+            </div>
+            
+            <span id="mediaTypeBadge" class="type-badge">IMAGE</span>
+          </div>
+
+          <!-- Resolution Variant Picker (for Custom Quality) -->
+          <div id="variantPickerContainer" class="variant-picker" style="display: none;">
+            <label for="variantSelect">Resolution Variant:</label>
+            <select id="variantSelect" class="variant-select"></select>
+          </div>
+
+          <!-- Download Action Buttons -->
+          <div class="download-actions">
+            <button id="downloadCurrentBtn" class="download-btn main">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span id="downloadCurrentText">Download Current Media</span>
+            </button>
+
+            <button id="downloadAllBtn" class="download-btn secondary" style="display: none;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M4 17l6-6-6-6"></path>
+                <path d="M12 17l6-6-6-6"></path>
+              </svg>
+              Download All (<span id="batchCount">1</span>)
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Status Toast / Error Message -->
+      <div id="statusToast" class="status-toast" style="display: none;"></div>
+    </main>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="modal-backdrop" style="display: none;">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Vedinsta Extractor Settings</h3>
+          <button id="closeSettingsBtn" class="close-btn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="setting-group">
+            <label class="setting-label">Default Media Quality</label>
+            <p class="setting-desc">Preferred resolution quality for post, reel, and video downloads.</p>
+            <select id="modalQualityPref" class="modal-select">
+              <option value="HIGH">High Quality (Max Resolution / 1080p)</option>
+              <option value="MEDIUM">Medium Quality (Balanced)</option>
+              <option value="LOW">Low Quality (Lowest Data Usage)</option>
+              <option value="CUSTOM">Custom Quality (Choose specific resolution variant)</option>
+            </select>
+          </div>
+
+          <div class="setting-group">
+            <label class="setting-label">Thumbnail Quality</label>
+            <p class="setting-desc">Resolution quality for preview thumbnails.</p>
+            <select id="modalThumbPref" class="modal-select">
+              <option value="SAME_AS_DOWNLOAD">Same as Download Quality</option>
+              <option value="HIGHEST">Highest Resolution</option>
+              <option value="MEDIUM">Medium Resolution</option>
+              <option value="LOWEST">Lowest Resolution</option>
+            </select>
+          </div>
+
+          <div class="setting-group">
+            <label class="setting-label">Download Folder</label>
+            <div class="folder-path-box">
+              <code>/Download/Vedinsta/</code>
+            </div>
+            <p class="setting-desc">Files are saved automatically to your device's browser Download folder inside Vedinsta subfolder.</p>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button id="saveSettingsBtn" class="primary-btn full-width">Save Preferences</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="extractor.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
