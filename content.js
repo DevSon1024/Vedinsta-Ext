@@ -1,40 +1,37 @@
 /**
  * Vedinsta Instagram Extension - Content Script
- * Injects on-page download buttons directly onto Instagram posts, reels, and stories.
- * 
- * Features:
- * 1. Single Download Icon (downloads currently visible item)
- * 2. Download All Icon (downloads all carousel items)
- * 3. Injected beside Share Icon in action bar OR on top-right of post media container
- * 4. Story Viewer download button injected in top controls header & overlay
+ * Perfectly integrates download options into Instagram's native UI:
+ * 1. Native-style Single Download & Download All icons beside Share button in Action Bar
+ * 2. Clean single-item download overlay on top-right of post media
+ * 3. Story Viewer download button in top header & story container
+ * 4. Reliable URL extraction from feed posts (<time> permalinks)
  */
 
 (function () {
-  const SINGLE_BTN_CLASS = "vedinsta-btn-single";
-  const BATCH_BTN_CLASS = "vedinsta-btn-batch";
-  const STORY_BTN_CLASS = "vedinsta-btn-story";
-  const CONTAINER_CLASS = "vedinsta-actions-wrapper";
-  const OVERLAY_CLASS = "vedinsta-overlay-wrapper";
+  const NATIVE_BTN_CLASS = "vedinsta-native-action-btn";
+  const OVERLAY_BTN_CLASS = "vedinsta-top-overlay-btn";
+  const STORY_BTN_CLASS = "vedinsta-story-action-btn";
+  const PROCESSED_ATTR = "data-vedinsta-processed";
 
-  // SVG Icons
-  const SINGLE_ICON_SVG = `
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  // Native Instagram-style SVGs
+  const SINGLE_DOWNLOAD_SVG = `
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
       <polyline points="7 10 12 15 17 10"></polyline>
       <line x1="12" y1="15" x2="12" y2="3"></line>
     </svg>
   `;
 
-  const BATCH_ICON_SVG = `
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  const BATCH_DOWNLOAD_SVG = `
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M7 5l5 5 5-5"></path>
       <path d="M7 12l5 5 5-5"></path>
       <line x1="5" y1="19" x2="19" y2="19"></line>
     </svg>
   `;
 
-  const STORY_ICON_SVG = `
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+  const STORY_DOWNLOAD_SVG = `
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
       <polyline points="7 10 12 15 17 10"></polyline>
       <line x1="12" y1="15" x2="12" y2="3"></line>
@@ -42,11 +39,32 @@
   `;
 
   /**
+   * Extract actual post permalink URL even in feed view (via <time> or /p/ link).
+   */
+  function getPostPermalinkUrl(postElement) {
+    if (!postElement) return window.location.href;
+
+    // 1. Time tag link (most reliable permalink in Instagram feed)
+    const timeLink = postElement.querySelector("time")?.closest("a");
+    if (timeLink && timeLink.href && (timeLink.href.includes("/p/") || timeLink.href.includes("/reel/"))) {
+      return timeLink.href;
+    }
+
+    // 2. Any link containing /p/ or /reel/
+    const pLink = postElement.querySelector("a[href*='/p/'], a[href*='/reel/'], a[href*='/reels/']");
+    if (pLink && pLink.href) {
+      return pLink.href;
+    }
+
+    // 3. Fallback to current window location
+    return window.location.href;
+  }
+
+  /**
    * Determine visible slide index in a carousel post.
    */
   function getVisibleSlideIndex(postElement) {
     if (!postElement) return 0;
-    // Check carousel dots/indicators
     const dots = postElement.querySelectorAll("._acnb, ._acnc, div[role='tablist'] > div");
     if (dots && dots.length > 0) {
       for (let i = 0; i < dots.length; i++) {
@@ -59,23 +77,51 @@
   }
 
   /**
-   * Handle single item download action.
+   * Find matching media item for currently visible slide.
    */
-  async function handleSingleDownload(btn, postUrl, postElement) {
+  function findActiveMediaNode(postElement, mediaList) {
+    if (!mediaList || mediaList.length === 0) return null;
+    if (mediaList.length === 1) return mediaList[0];
+
+    if (postElement) {
+      const visibleImgs = Array.from(postElement.querySelectorAll("img[src]"));
+      const visibleVideos = Array.from(postElement.querySelectorAll("video[src]"));
+      const allSrcs = [...visibleImgs.map(i => i.src), ...visibleVideos.map(v => v.src)];
+
+      for (const src of allSrcs) {
+        if (!src) continue;
+        const cleanSrc = src.split("?")[0];
+        const matched = mediaList.find(m => {
+          const mUrl = (m.selectedUrl || m.url || m.download_urls?.[0] || m.thumbnail_url || "").split("?")[0];
+          return mUrl && (cleanSrc.includes(mUrl) || mUrl.includes(cleanSrc));
+        });
+        if (matched) return matched;
+      }
+
+      const slideIdx = getVisibleSlideIndex(postElement);
+      if (mediaList[slideIdx]) return mediaList[slideIdx];
+    }
+
+    return mediaList[0];
+  }
+
+  /**
+   * Handle single media item download.
+   */
+  function downloadSingleMedia(btn, postElement) {
     if (btn.classList.contains("loading")) return;
     btn.classList.add("loading");
 
-    const targetUrl = postUrl || window.location.href;
+    const postUrl = getPostPermalinkUrl(postElement);
 
     chrome.runtime.sendMessage(
-      { action: "EXTRACT_MEDIA", url: targetUrl },
+      { action: "EXTRACT_MEDIA", url: postUrl },
       (response) => {
         btn.classList.remove("loading");
         if (response && response.success && response.data?.media?.length > 0) {
           const data = response.data;
-          const visibleIndex = getVisibleSlideIndex(postElement);
-          const item = data.media[visibleIndex] || data.media[0];
-          const downloadUrl = item.selectedUrl || item.url || item.download_urls?.[0];
+          const activeNode = findActiveMediaNode(postElement, data.media);
+          const downloadUrl = activeNode.selectedUrl || activeNode.url || activeNode.download_urls?.[0];
 
           if (!downloadUrl) {
             showBtnFeedback(btn, "error");
@@ -87,9 +133,9 @@
             url: downloadUrl,
             username: data.username,
             shortcode: data.shortcode,
-            index: (visibleIndex || 0) + 1,
-            type: item.type,
-            isStory: targetUrl.includes("/stories/")
+            index: activeNode.index || 1,
+            type: activeNode.type,
+            isStory: postUrl.includes("/stories/")
           }, (dlRes) => {
             if (dlRes && dlRes.success) {
               showBtnFeedback(btn, "success");
@@ -105,16 +151,16 @@
   }
 
   /**
-   * Handle batch download action (all media items in carousel).
+   * Handle batch download (all items in carousel).
    */
-  async function handleBatchDownload(btn, postUrl) {
+  function downloadAllMedia(btn, postElement) {
     if (btn.classList.contains("loading")) return;
     btn.classList.add("loading");
 
-    const targetUrl = postUrl || window.location.href;
+    const postUrl = getPostPermalinkUrl(postElement);
 
     chrome.runtime.sendMessage(
-      { action: "EXTRACT_MEDIA", url: targetUrl },
+      { action: "EXTRACT_MEDIA", url: postUrl },
       (response) => {
         btn.classList.remove("loading");
         if (response && response.success && response.data?.media?.length > 0) {
@@ -125,7 +171,7 @@
             mediaList: data.media,
             username: data.username,
             shortcode: data.shortcode,
-            isStory: targetUrl.includes("/stories/")
+            isStory: postUrl.includes("/stories/")
           }, (dlRes) => {
             if (dlRes && dlRes.success) {
               showBtnFeedback(btn, "success");
@@ -141,60 +187,61 @@
   }
 
   /**
-   * Temporary feedback animation on button.
+   * Visual feedback state on button.
    */
   function showBtnFeedback(btn, type) {
     btn.classList.add(type);
     setTimeout(() => {
       btn.classList.remove(type);
-    }, 2500);
+    }, 2000);
   }
 
   /**
-   * Create action buttons wrapper containing Single Download & Download All.
+   * Create a native-style action bar button.
    */
-  function createActionButtons(postUrl, postElement, isOverlay = false) {
-    const wrapper = document.createElement("div");
-    wrapper.className = isOverlay ? OVERLAY_CLASS : CONTAINER_CLASS;
-
-    // Single Download Button
-    const singleBtn = document.createElement("button");
-    singleBtn.className = `vedinsta-action-btn ${SINGLE_BTN_CLASS}`;
-    singleBtn.title = "Download this image/video (Vedinsta)";
-    singleBtn.innerHTML = SINGLE_ICON_SVG;
-    singleBtn.addEventListener("click", (e) => {
+  function createNativeIconButton(title, iconSvg, onClick) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = NATIVE_BTN_CLASS;
+    btn.title = title;
+    btn.innerHTML = iconSvg;
+    btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      handleSingleDownload(singleBtn, postUrl, postElement);
+      onClick(btn);
     });
-
-    // Download All Button
-    const batchBtn = document.createElement("button");
-    batchBtn.className = `vedinsta-action-btn ${BATCH_BTN_CLASS}`;
-    batchBtn.title = "Download ALL images/videos in post (Vedinsta)";
-    batchBtn.innerHTML = BATCH_ICON_SVG;
-    batchBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      handleBatchDownload(batchBtn, postUrl);
-    });
-
-    wrapper.appendChild(singleBtn);
-    wrapper.appendChild(batchBtn);
-    return wrapper;
+    return btn;
   }
 
   /**
-   * Find Share icon inside post action bar.
+   * Create top-right single image download overlay button.
    */
-  function findShareIcon(actionBar) {
+  function createTopOverlayButton(postElement) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = OVERLAY_BTN_CLASS;
+    btn.title = "Download visible item (Vedinsta)";
+    btn.innerHTML = SINGLE_DOWNLOAD_SVG;
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      downloadSingleMedia(btn, postElement);
+    });
+    return btn;
+  }
+
+  /**
+   * Locate Instagram Share button inside action bar.
+   */
+  function findShareButton(actionBar) {
     if (!actionBar) return null;
-    // Look for share SVG by aria-label or path
-    const shareSvg = actionBar.querySelector('svg[aria-label="Share Post"], svg[aria-label="Share"], svg[aria-label="Direct"], svg[aria-label="Share Reel"]');
+    const shareSvg = actionBar.querySelector(
+      'svg[aria-label="Share Post"], svg[aria-label="Share"], svg[aria-label="Direct"], svg[aria-label="Share Reel"], svg[aria-label="Send Post"]'
+    );
     if (shareSvg) {
       return shareSvg.closest("button") || shareSvg.closest("div[role='button']") || shareSvg.parentElement;
     }
-    // Alternative: 3rd button in action bar (Like = 1, Comment = 2, Share = 3)
+    // Fallback: 3rd button in action bar
     const buttons = actionBar.querySelectorAll("button, div[role='button']");
     if (buttons && buttons.length >= 3) {
       return buttons[2];
@@ -203,109 +250,106 @@
   }
 
   /**
-   * Inject buttons on Post / Reel elements.
+   * Inject action bar icons and top-right overlay on posts.
    */
   function injectPostButtons() {
-    // 1. Articles & Dialog Modals
-    const posts = document.querySelectorAll("article, div[role='dialog'] article, div._aa-8, div._aagv");
+    const posts = document.querySelectorAll("article:not([" + PROCESSED_ATTR + "])");
 
     posts.forEach(post => {
-      // Check if already processed
-      if (post.getAttribute("data-vedinsta-injected")) return;
+      post.setAttribute(PROCESSED_ATTR, "true");
 
-      // Extract post permalink URL if available
-      const linkEl = post.querySelector("a[href*='/p/'], a[href*='/reel/']");
-      const postUrl = linkEl ? linkEl.href : window.location.href;
-
-      // Find Action Bar (Like, Comment, Share row)
+      // 1. Action Bar Injection (beside Share icon)
       const actionBar = post.querySelector("section._aamw, section._aamu, section._aamv, section");
-      let injectedInActionBar = false;
-
       if (actionBar) {
-        const shareBtn = findShareIcon(actionBar);
+        const shareBtn = findShareButton(actionBar);
         if (shareBtn && shareBtn.parentElement) {
-          const wrapper = createActionButtons(postUrl, post, false);
-          shareBtn.parentElement.insertBefore(wrapper, shareBtn.nextSibling);
-          injectedInActionBar = true;
-          post.setAttribute("data-vedinsta-injected", "true");
+          const singleActionBtn = createNativeIconButton(
+            "Download visible item (Vedinsta)",
+            SINGLE_DOWNLOAD_SVG,
+            (btn) => downloadSingleMedia(btn, post)
+          );
+
+          const batchActionBtn = createNativeIconButton(
+            "Download ALL items in post (Vedinsta)",
+            BATCH_DOWNLOAD_SVG,
+            (btn) => downloadAllMedia(btn, post)
+          );
+
+          // Insert directly after Share button without breaking Instagram layout
+          const targetParent = shareBtn.parentElement;
+          targetParent.insertBefore(singleActionBtn, shareBtn.nextSibling);
+          targetParent.insertBefore(batchActionBtn, singleActionBtn.nextSibling);
         }
       }
 
-      // If action bar injection was not possible (or on dedicated permalink page / space constrained),
-      // inject floating overlay on top-right of media container!
-      if (!injectedInActionBar) {
-        const mediaContainer = post.querySelector("._aagv, ._ao38, ._abm0, ._aagw, video")?.parentElement || post;
-        if (mediaContainer && !mediaContainer.querySelector(`.${OVERLAY_CLASS}`)) {
-          if (getComputedStyle(mediaContainer).position === "static") {
-            mediaContainer.style.position = "relative";
-          }
-          const overlayWrapper = createActionButtons(postUrl, post, true);
-          mediaContainer.appendChild(overlayWrapper);
-          post.setAttribute("data-vedinsta-injected", "true");
+      // 2. Top-Right Overlay Injection (ONLY Single Image/Video Download)
+      const mediaContainer = post.querySelector("._aagv, ._ao38, ._abm0, ._aagw, video")?.parentElement || post;
+      if (mediaContainer && !mediaContainer.querySelector("." + OVERLAY_BTN_CLASS)) {
+        if (getComputedStyle(mediaContainer).position === "static") {
+          mediaContainer.style.position = "relative";
         }
+        const overlayBtn = createTopOverlayButton(post);
+        mediaContainer.appendChild(overlayBtn);
       }
     });
   }
 
   /**
-   * Inject buttons on Instagram Stories.
+   * Inject Story download buttons.
    */
   function injectStoryButtons() {
     const isStoryPage = window.location.pathname.includes("/stories/");
     if (!isStoryPage) return;
 
-    // Story top controls bar or header selectors
-    const storyHeaderControls = document.querySelector("header._ac0b, div._ac0b, div._ac09, section header, div[role='menu']");
-    const storyViewerContainer = document.querySelector("section._ac0a, section[role='region'], main section, div._ac09");
+    // Header controls container in Story viewer
+    const storyHeader = document.querySelector("header._ac0b, div._ac0b, div._ac09, section header, div[role='menu']");
+    const storyViewer = document.querySelector("section._ac0a, section[role='region'], main section, div._ac09");
 
-    // Check header controls bar first
-    if (storyHeaderControls && !storyHeaderControls.querySelector(`.${STORY_BTN_CLASS}`)) {
+    // 1. Inject into Story Header Controls
+    if (storyHeader && !storyHeader.querySelector("." + STORY_BTN_CLASS)) {
       const storyBtn = document.createElement("button");
-      storyBtn.className = `vedinsta-story-btn ${STORY_BTN_CLASS}`;
+      storyBtn.type = "button";
+      storyBtn.className = STORY_BTN_CLASS;
       storyBtn.title = "Download Story (Vedinsta)";
-      storyBtn.innerHTML = `${STORY_ICON_SVG}<span>Download</span>`;
+      storyBtn.innerHTML = `${STORY_DOWNLOAD_SVG}<span>Download</span>`;
 
       storyBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        handleSingleDownload(storyBtn, window.location.href, null);
+        downloadSingleMedia(storyBtn, null);
       });
 
-      // Insert next to play/mute/options buttons in header
-      storyHeaderControls.appendChild(storyBtn);
+      storyHeader.appendChild(storyBtn);
     }
 
-    // Secondary / Fallback overlay on top right of story container
-    if (storyViewerContainer && !storyViewerContainer.querySelector(`.vedinsta-story-overlay`)) {
-      const overlayBtn = document.createElement("button");
-      overlayBtn.className = `vedinsta-story-btn vedinsta-story-overlay`;
-      overlayBtn.title = "Download Active Story (Vedinsta)";
-      overlayBtn.innerHTML = `${STORY_ICON_SVG}<span>Download Story</span>`;
+    // 2. Top-Right Story Container Overlay
+    if (storyViewer && !storyViewer.querySelector(".vedinsta-story-top-overlay")) {
+      const storyOverlayBtn = document.createElement("button");
+      storyOverlayBtn.type = "button";
+      storyOverlayBtn.className = `${OVERLAY_BTN_CLASS} vedinsta-story-top-overlay`;
+      storyOverlayBtn.title = "Download Active Story (Vedinsta)";
+      storyOverlayBtn.innerHTML = SINGLE_DOWNLOAD_SVG;
 
-      overlayBtn.addEventListener("click", (e) => {
+      storyOverlayBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        handleSingleDownload(overlayBtn, window.location.href, null);
+        downloadSingleMedia(storyOverlayBtn, null);
       });
 
-      storyViewerContainer.appendChild(overlayBtn);
+      storyViewer.appendChild(storyOverlayBtn);
     }
   }
 
-  // Master Injection Runner
-  function runInjection() {
+  // Master Runner
+  function run() {
     injectPostButtons();
     injectStoryButtons();
   }
 
-  // MutationObserver for SPA dynamic route & DOM changes
-  const observer = new MutationObserver(() => {
-    runInjection();
-  });
-
+  // MutationObserver for Instagram SPA updates
+  const observer = new MutationObserver(run);
   observer.observe(document.body, { childList: true, subtree: true });
 
-  // Initial Run & periodic check for fast SPA navigation
-  runInjection();
-  setInterval(runInjection, 1500);
+  run();
+  setInterval(run, 1200);
 })();

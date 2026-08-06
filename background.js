@@ -1,18 +1,16 @@
 /**
- * Vedinsta Instagram Downloader - Background Service Worker
+ * Vedinsta Instagram Downloader - Background Service Worker with Anti-Ban Safeguards
  */
 
 importScripts('extractor.js');
 
-// Default quality preferences
 const DEFAULT_PREFERENCES = {
-  qualityPref: "HIGH", // HIGH, MEDIUM, LOW, CUSTOM
-  thumbPref: "SAME_AS_DOWNLOAD", // HIGHEST, MEDIUM, LOWEST, SAME_AS_DOWNLOAD
+  qualityPref: "HIGH",
+  thumbPref: "SAME_AS_DOWNLOAD",
   autoDetectTab: true,
   downloadSubfolder: "Vedinsta"
 };
 
-// Initialize settings on install
 chrome.runtime.onInstalled.addListener(() => {
   chrome.storage.local.get(Object.keys(DEFAULT_PREFERENCES), (result) => {
     const toSet = {};
@@ -27,9 +25,6 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
-/**
- * Generate safe filename for downloaded media.
- */
 function generateFilename(username, shortcode, index, mediaType, isStory = false, extensionOverride = null) {
   const cleanUser = (username || "unknown").replace(/[^a-zA-Z0-9_-]/g, "_");
   const cleanCode = (shortcode || `post_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -41,9 +36,6 @@ function generateFilename(username, shortcode, index, mediaType, isStory = false
   return `${prefix}_${cleanUser}_${cleanCode}_${index}.${ext}`;
 }
 
-/**
- * Handle download execution using chrome.downloads API.
- */
 function downloadFile(downloadUrl, filename) {
   return new Promise((resolve, reject) => {
     chrome.downloads.download({
@@ -72,16 +64,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       };
 
       try {
-        const result = await VedinstaExtractor.extract(request.url, options, (statusMessage) => {
-          // Send progress updates back if port or runtime message
-        });
+        const result = await VedinstaExtractor.extract(request.url, options);
         sendResponse({ success: true, data: result });
       } catch (err) {
         console.error("Extraction error:", err);
         sendResponse({ success: false, error: err.message });
       }
     });
-    return true; // Keep channel open for async response
+    return true;
   }
 
   if (request.action === "DOWNLOAD_SINGLE") {
@@ -100,6 +90,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       const results = [];
       for (let i = 0; i < mediaList.length; i++) {
+        // Safe 800ms delay between batch downloads to prevent CDN flooding
+        if (i > 0) {
+          await new Promise(r => setTimeout(r, 800));
+        }
         const item = mediaList[i];
         const targetUrl = item.selectedUrl || item.url || item.download_urls?.[0];
         if (targetUrl) {

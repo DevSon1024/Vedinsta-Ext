@@ -1,10 +1,10 @@
 /**
- * Vedinsta Instagram Extractor Engine
- * Recreates the exact waterfall extraction & quality engine from Vedinsta Android App:
- * 1. GraphQL POST Query (doc_id: 27128499623469141)
- * 2. Legacy API Endpoint (?__a=1&__d=dis)
- * 3. HTML Scraping Fallback (og:video, og:image, og:title, og:description)
- * 4. Authenticated Media Info API & Story Reels Extractor (api/v1/media, api/v1/feed/reels_media)
+ * Vedinsta Instagram Extractor Engine with Account Safety & Anti-Ban Protections
+ * Includes Vedinsta's exact safety features:
+ * - Anti-Ban Jitter Delay (1.5s - 3.5s random delay)
+ * - Rolling Request Window Limiter (Max 15 API requests per 10 mins)
+ * - 429 Cooldown Suspension Guardian (Auto 15 min lock to keep account 100% safe)
+ * - Pure Unauthenticated Waterfall for Public Posts (Prevents account rate limits)
  */
 
 const VedinstaExtractor = (function () {
@@ -12,9 +12,64 @@ const VedinstaExtractor = (function () {
   const MOBILE_USER_AGENT = "Instagram 275.0.0.27.98 Android (33/13; 420dpi; 1080x2400; Google/google; Pixel 7; cheetah; arm64-v8a; en_US; 458229440)";
   const DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
+  const ROLLING_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+  const MAX_REQUESTS_IN_WINDOW = 15;
+  const SUSPENSION_TIME_MS = 15 * 60 * 1000; // 15 minutes
+
+  let requestTimestamps = [];
+
+  /**
+   * Random anti-ban jitter delay.
+   */
+  async function applyAntiBanJitter() {
+    const delayTime = Math.floor(Math.random() * (3500 - 1500 + 1)) + 1500;
+    await new Promise(resolve => setTimeout(resolve, delayTime));
+  }
+
+  /**
+   * Check suspension status in chrome.storage.local.
+   */
+  async function checkSuspension() {
+    return new Promise((resolve) => {
+      chrome.storage.local.get(["suspensionExpiry"], (res) => {
+        const expiry = res.suspensionExpiry || 0;
+        const now = Date.now();
+        if (now < expiry) {
+          const remainingMin = Math.ceil((expiry - now) / 60000);
+          resolve({
+            suspended: true,
+            message: `Instagram requested a pause to keep your account safe. Vedinsta paused downloads for ${remainingMin} minutes.`
+          });
+        } else {
+          resolve({ suspended: false });
+        }
+      });
+    });
+  }
+
+  /**
+   * Set 15-minute suspension lock on HTTP 429.
+   */
+  function trigger429Suspension() {
+    const expiry = Date.now() + SUSPENSION_TIME_MS;
+    chrome.storage.local.set({ suspensionExpiry: expiry });
+  }
+
+  /**
+   * Check rolling window request limit.
+   */
+  function checkRollingLimit() {
+    const now = Date.now();
+    requestTimestamps = requestTimestamps.filter(t => now - t < ROLLING_WINDOW_MS);
+    if (requestTimestamps.length >= MAX_REQUESTS_IN_WINDOW) {
+      return false;
+    }
+    requestTimestamps.push(now);
+    return true;
+  }
+
   /**
    * Convert Instagram shortcode to numeric media ID.
-   * e.g., "Cx12345" -> BigInt conversion using Base64 alphabet.
    */
   function shortcodeToId(shortcode) {
     if (!shortcode) return "";
@@ -159,7 +214,6 @@ const VedinstaExtractor = (function () {
     const thumbnailUrl = selectThumbnailUrl(candidates, thumbPref, qualityPref);
 
     if (mediaType === 2 || item.is_video || item.video_versions) {
-      // Video Item
       const versions = item.video_versions || [];
       if (versions.length === 0 && !item.video_url) return null;
 
@@ -199,7 +253,6 @@ const VedinstaExtractor = (function () {
         qualities: qualities
       };
     } else {
-      // Image Item
       if (candidates.length === 0 && !item.display_url && !item.url) return null;
 
       const imageList = candidates.length > 0 ? candidates : [{ url: item.display_url || item.url, width: item.width || 1080, height: item.height || 1080 }];
@@ -234,9 +287,6 @@ const VedinstaExtractor = (function () {
     }
   }
 
-  /**
-   * Parse items container (carousel vs single post).
-   */
   function parseItems(itemsArray, qualityPref, thumbPref) {
     const results = [];
     if (!itemsArray || itemsArray.length === 0) return results;
@@ -259,11 +309,8 @@ const VedinstaExtractor = (function () {
 
   // --- WATERFALL STRATEGIES ---
 
-  /**
-   * Strategy 1: GraphQL Query (POST)
-   */
   async function queryGraphQL(shortcode, qualityPref, thumbPref, onProgress) {
-    if (onProgress) onProgress("Strategy 1: Attempting Instagram GraphQL query...");
+    if (onProgress) onProgress("Strategy 1: GraphQL query (Unauthenticated / Safe)");
 
     const variables = JSON.stringify({
       shortcode: shortcode,
@@ -284,8 +331,13 @@ const VedinstaExtractor = (function () {
         "X-Requested-With": "XMLHttpRequest"
       },
       body: bodyData.toString(),
-      credentials: "include"
+      credentials: "omit" // Unauthenticated for safety!
     });
+
+    if (response.status === 429) {
+      trigger429Suspension();
+      throw new Error("Instagram rate limit reached (HTTP 429). Paused for 15 minutes to keep your account safe.");
+    }
 
     if (!response.ok) {
       throw new Error(`GraphQL API error HTTP ${response.status}`);
@@ -295,7 +347,7 @@ const VedinstaExtractor = (function () {
     const text = await response.text();
 
     if (contentType.includes("text/html") || text.includes("login")) {
-      throw new Error("GraphQL returned login page redirect");
+      throw new Error("GraphQL returned login redirect");
     }
 
     const json = JSON.parse(text);
@@ -303,7 +355,6 @@ const VedinstaExtractor = (function () {
     const items = webInfo?.items;
 
     if (!items || items.length === 0) {
-      // Fallback check for shortcode_media / xdt_shortcode_media structure
       const media = json?.data?.xdt_shortcode_media || json?.data?.shortcode_media;
       if (media) {
         const mediaList = [];
@@ -318,14 +369,11 @@ const VedinstaExtractor = (function () {
           if (parsed) mediaList.push(parsed);
         }
 
-        const username = media.owner?.username || "unknown";
-        const caption = media.edge_media_to_caption?.edges?.[0]?.node?.text || "";
-
         return {
           status: "success",
-          source: "GraphQL",
-          username,
-          caption,
+          source: "GraphQL (Public)",
+          username: media.owner?.username || "unknown",
+          caption: media.edge_media_to_caption?.edges?.[0]?.node?.text || "",
           shortcode,
           media: mediaList,
           media_count: mediaList.length
@@ -341,7 +389,7 @@ const VedinstaExtractor = (function () {
 
     return {
       status: "success",
-      source: "GraphQL",
+      source: "GraphQL (Public)",
       username,
       caption,
       shortcode,
@@ -350,11 +398,8 @@ const VedinstaExtractor = (function () {
     };
   }
 
-  /**
-   * Strategy 2: Legacy Endpoint (GET ?__a=1&__d=dis)
-   */
   async function queryLegacyEndpoint(shortcode, qualityPref, thumbPref, onProgress) {
-    if (onProgress) onProgress("Strategy 2: Cascading to Legacy Endpoint...");
+    if (onProgress) onProgress("Strategy 2: Legacy Endpoint (Unauthenticated / Safe)");
 
     const url = `https://www.instagram.com/p/${shortcode}/?__a=1&__d=dis`;
     const response = await fetch(url, {
@@ -364,26 +409,26 @@ const VedinstaExtractor = (function () {
         "X-Requested-With": "XMLHttpRequest",
         "Accept": "application/json"
       },
-      credentials: "include"
+      credentials: "omit"
     });
 
-    if (!response.ok) {
-      throw new Error(`Legacy API error HTTP ${response.status}`);
+    if (response.status === 429) {
+      trigger429Suspension();
+      throw new Error("Instagram rate limit reached (HTTP 429). Paused for 15 minutes to keep account safe.");
     }
+
+    if (!response.ok) throw new Error(`Legacy API error HTTP ${response.status}`);
 
     const contentType = response.headers.get("content-type") || "";
     const text = await response.text();
 
     if (contentType.includes("text/html") || text.includes("login")) {
-      throw new Error("Legacy API returned login page redirect");
+      throw new Error("Legacy API returned login redirect");
     }
 
     const json = JSON.parse(text);
     const items = json.items;
-
-    if (!items || items.length === 0) {
-      throw new Error("No items found in Legacy response");
-    }
+    if (!items || items.length === 0) throw new Error("No items found in Legacy response");
 
     const item = items[0];
     const username = item.user?.username || "unknown";
@@ -392,7 +437,7 @@ const VedinstaExtractor = (function () {
 
     return {
       status: "success",
-      source: "Legacy API",
+      source: "Legacy API (Public)",
       username,
       caption,
       shortcode,
@@ -401,11 +446,8 @@ const VedinstaExtractor = (function () {
     };
   }
 
-  /**
-   * Strategy 3: HTML Scraping Fallback
-   */
   async function queryHtmlFallback(shortcode, url, qualityPref, thumbPref, onProgress) {
-    if (onProgress) onProgress("Strategy 3: Cascading to raw HTML scraping fallback...");
+    if (onProgress) onProgress("Strategy 3: HTML Scraping Fallback (100% Account Safe)");
 
     const targetUrl = url.includes("instagram.com") ? url : `https://www.instagram.com/p/${shortcode}/`;
     const response = await fetch(targetUrl, {
@@ -414,12 +456,10 @@ const VedinstaExtractor = (function () {
         "User-Agent": DESKTOP_USER_AGENT,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
       },
-      credentials: "include"
+      credentials: "omit"
     });
 
-    if (!response.ok) {
-      throw new Error(`HTML fetch error HTTP ${response.status}`);
-    }
+    if (!response.ok) throw new Error(`HTML fetch error HTTP ${response.status}`);
 
     const html = await response.text();
     const parser = new DOMParser();
@@ -460,7 +500,7 @@ const VedinstaExtractor = (function () {
 
     return {
       status: "success",
-      source: "HTML Fallback",
+      source: "HTML Scraping Fallback",
       username,
       caption: ogDesc,
       shortcode,
@@ -469,11 +509,8 @@ const VedinstaExtractor = (function () {
     };
   }
 
-  /**
-   * Strategy 4: Authenticated Single Media Info API (`api/v1/media/{mediaId}/info/`)
-   */
   async function queryAuthenticatedMediaInfo(shortcode, qualityPref, thumbPref, onProgress) {
-    if (onProgress) onProgress("Strategy 4: Attempting Authenticated Media Info API...");
+    if (onProgress) onProgress("Strategy 4: Authenticated API (For Restricted Posts)");
 
     const mediaId = shortcodeToId(shortcode);
     if (!mediaId) throw new Error("Invalid shortcode conversion");
@@ -488,15 +525,16 @@ const VedinstaExtractor = (function () {
       credentials: "include"
     });
 
-    if (!response.ok) {
-      throw new Error(`Media Info API error HTTP ${response.status}`);
+    if (response.status === 429) {
+      trigger429Suspension();
+      throw new Error("Instagram rate limit (429). Vedinsta paused downloads for 15 minutes to protect your account.");
     }
+
+    if (!response.ok) throw new Error(`Media Info API error HTTP ${response.status}`);
 
     const json = await response.json();
     const items = json.items;
-    if (!items || items.length === 0) {
-      throw new Error("Media Info API returned empty items array");
-    }
+    if (!items || items.length === 0) throw new Error("Media Info API returned empty items");
 
     const item = items[0];
     const username = item.user?.username || "unknown";
@@ -516,9 +554,6 @@ const VedinstaExtractor = (function () {
 
   // --- STORY EXTRACTION ---
 
-  /**
-   * Resolve user ID from username via web_profile_info or search.
-   */
   async function resolveUserId(username) {
     if (/^\d+$/.test(username)) return username;
 
@@ -554,14 +589,11 @@ const VedinstaExtractor = (function () {
     return null;
   }
 
-  /**
-   * Extract Instagram Stories & Highlights.
-   */
   async function extractStory(url, qualityPref, thumbPref, onProgress) {
     if (onProgress) onProgress("Parsing Instagram Story metadata...");
     const storyInfo = parseStoryUrl(url);
 
-    // 1. Direct Single Story Media Info lookup if numeric storyId
+    // 1. Direct Single Story Media Info lookup
     if (storyInfo.storyId && /^\d+$/.test(storyInfo.storyId)) {
       try {
         if (onProgress) onProgress(`Fetching direct story item (${storyInfo.storyId})...`);
@@ -591,7 +623,7 @@ const VedinstaExtractor = (function () {
       }
     }
 
-    // 2. Reel Feed Lookup via target ID
+    // 2. Reel Feed Lookup
     let targetId = null;
     if (storyInfo.highlightId) {
       targetId = `highlight:${storyInfo.highlightId}`;
@@ -611,6 +643,11 @@ const VedinstaExtractor = (function () {
       credentials: "include"
     });
 
+    if (res.status === 429) {
+      trigger429Suspension();
+      throw new Error("Instagram rate limit (429). Downloads paused for 15 minutes to protect your account.");
+    }
+
     if (!res.ok) {
       throw new Error(`Reel Media API error HTTP ${res.status}. Login may be required.`);
     }
@@ -626,7 +663,6 @@ const VedinstaExtractor = (function () {
 
     let itemsToProcess = reelData.items;
 
-    // Filter for specific story item if storyId was provided
     if (storyInfo.storyId) {
       const match = reelData.items.find(item =>
         item.pk === storyInfo.storyId ||
@@ -634,9 +670,7 @@ const VedinstaExtractor = (function () {
         item.id?.startsWith(`${storyInfo.storyId}_`) ||
         item.code?.toLowerCase() === storyInfo.storyId.toLowerCase()
       );
-      if (match) {
-        itemsToProcess = [match];
-      }
+      if (match) itemsToProcess = [match];
     }
 
     const mediaList = parseItems(itemsToProcess, qualityPref, thumbPref);
@@ -653,19 +687,29 @@ const VedinstaExtractor = (function () {
     };
   }
 
-  // --- PUBLIC ORCHESTRATION WATERFALL ---
+  // --- MAIN EXTRACT FUNCTION ---
 
-  /**
-   * Main extract method managing the full waterfall algorithm.
-   */
   async function extract(url, options = {}, onProgress) {
     const qualityPref = options.qualityPref || "HIGH";
     const thumbPref = options.thumbPref || "SAME_AS_DOWNLOAD";
 
+    // 1. Check Suspension Guardian Lock
+    const suspension = await checkSuspension();
+    if (suspension.suspended) {
+      throw new Error(suspension.message);
+    }
+
+    // 2. Check Rolling Window Limit
+    if (!checkRollingLimit()) {
+      throw new Error("Too many downloads in a short time! Vedinsta is slowing down to keep your account safe. Please wait 1-2 minutes.");
+    }
+
+    // 3. Apply Anti-Ban Jitter Delay
+    await applyAntiBanJitter();
+
     const cleanUrl = (url || "").trim();
     if (!cleanUrl) throw new Error("Please enter a valid Instagram URL");
 
-    // Check if Story URL
     if (cleanUrl.toLowerCase().includes("/stories/")) {
       return await extractStory(cleanUrl, qualityPref, thumbPref, onProgress);
     }
@@ -673,37 +717,40 @@ const VedinstaExtractor = (function () {
     const shortcode = extractShortcode(cleanUrl);
     if (!shortcode) throw new Error("Could not extract valid Instagram shortcode from URL");
 
-    // Waterfall Pipeline:
-    // 1. GraphQL
-    // 2. Legacy API
-    // 3. HTML Scraping Fallback
-    // 4. Authenticated Media Info API
+    // Waterfall Execution:
+    // 1. Unauthenticated GraphQL (Safe)
+    // 2. Unauthenticated Legacy API (Safe)
+    // 3. Authenticated Media Info API (For restricted posts)
+    // 4. HTML Scraping Fallback (100% Safe)
 
     try {
       return await queryGraphQL(shortcode, qualityPref, thumbPref, onProgress);
     } catch (err1) {
       console.warn("Waterfall 1 (GraphQL) failed:", err1.message);
+      if (err1.message.includes("429")) throw err1;
     }
 
     try {
       return await queryLegacyEndpoint(shortcode, qualityPref, thumbPref, onProgress);
     } catch (err2) {
       console.warn("Waterfall 2 (Legacy API) failed:", err2.message);
+      if (err2.message.includes("429")) throw err2;
     }
 
     try {
       return await queryAuthenticatedMediaInfo(shortcode, qualityPref, thumbPref, onProgress);
     } catch (err3) {
-      console.warn("Waterfall 4 (Authenticated API) failed:", err3.message);
+      console.warn("Waterfall 3 (Authenticated API) failed:", err3.message);
+      if (err3.message.includes("429")) throw err3;
     }
 
     try {
       return await queryHtmlFallback(shortcode, cleanUrl, qualityPref, thumbPref, onProgress);
     } catch (err4) {
-      console.warn("Waterfall 3 (HTML Fallback) failed:", err4.message);
+      console.warn("Waterfall 4 (HTML Fallback) failed:", err4.message);
     }
 
-    throw new Error("Extraction failed: Unable to extract media using any waterfall strategy. If this post is private, please ensure you are logged into Instagram in this browser.");
+    throw new Error("Extraction failed: Unable to extract media using any strategy.");
   }
 
   return {
